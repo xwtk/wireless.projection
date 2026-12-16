@@ -75,6 +75,11 @@ iptables -D NEM_WPP -i wlan0 -s 192.168.0.0/24 -p tcp --dport 7000 -j ACCEPT
 $SH "$FW" once > /dev/null
 check "a lost rule is put back" '[ "$(count iptables)" = 35 ]'
 
+# with everything in place a check only reads: INPUT and our chain, once each, per IP version
+: > "$W/calls"
+out=$(FAKE_IPT_LOG=$W/calls $SH "$FW" once)
+check "rules in place: INPUT and the chain read once each, nothing written" '[ -z "$out" ] && [ "$(cat "$W/calls")" = "$(printf "%s\n" "iptables -S INPUT" "iptables -S NEM_WPP" "ip6tables -S INPUT" "ip6tables -S NEM_WPP")" ]'
+
 $SH "$FW" down
 check "down takes everything out" '! iptables -S NEM_WPP > /dev/null 2>&1 && ! ip6tables -S NEM_WPP > /dev/null 2>&1 && ! iptables -S INPUT | grep -q NEM_WPP'
 check "down keeps the stock rules" '[ "$(iptables -S INPUT | grep -c "^-A ")" = 2 ]'

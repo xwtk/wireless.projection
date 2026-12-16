@@ -106,14 +106,14 @@ up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the 
     eval N$v=$((n + late))
 }
 
-ok() { # v: our jump is INPUT's first rule, the chain holds every rule, and the ADB rule only while ADB is on
-    local out l first= have=0 adb=0 want=0 n o=$IFS
+ok() { # v, with IN its INPUT chain: our jump is INPUT's first rule, the chain holds every rule, and the ADB rule only while ADB is on
+    local out l first= have=0 adb=0 want=0 n o=$IFS cmd=iptables
     eval n=\$N$1
     [ $1 = 4 ] && want=$ADB
-    out=$(ipt $1 -S INPUT 2>/dev/null) || return 1
+    [ $1 = 6 ] && cmd=ip6tables
     IFS=$nl
-    for l in $out; do case $l in "-A "*) first=$l; break ;; esac; done
-    out=$(ipt $1 -S $C 2>/dev/null) || { IFS=$o; return 1; }
+    for l in $IN; do case $l in "-A "*) first=$l; break ;; esac; done
+    out=$($cmd -S $C 2>/dev/null) || { IFS=$o; return 1; }
     for l in $out; do
         case $l in
             "-A $C -i wlan0 -p tcp"*"--dport $ADB_PORT -j ACCEPT") adb=$((adb + 1)) ;;
@@ -161,12 +161,15 @@ booted() {
 }
 
 keep() {
-    local v
+    local v cmd
     case $(getprop init.svc.iptrules) in running|restarting) return ;; esac # the stock firewall is loading
     ADB=0
     tcp_on && ADB=1
     for v in 4 6; do
-        ipt $v -S INPUT >/dev/null 2>&1 || continue # no IPv6 firewall on this unit
+        cmd=iptables
+        [ $v = 6 ] && cmd=ip6tables
+        # INPUT and our chain, read once each by iptables itself (not through ipt, a shell more): 2 processes, not 5
+        IN=$($cmd -S INPUT 2>/dev/null) || continue # no IPv6 firewall on this unit
         ok $v && continue
         down $v
         up $v

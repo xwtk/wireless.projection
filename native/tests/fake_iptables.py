@@ -3,7 +3,8 @@ usage: fake_iptables.py <4|6> <iptables args>; exit 1 like iptables on a missing
 FAKE_IPT_NO6=1 makes every ip6tables call fail (a unit without an IPv6 firewall).
 $FAKE_IPT/busy, lines of "<times> <text>": a call with that text fails that many times, as when another
 iptables changed the table meanwhile ("Try again": iptables exits 4, 4.4's ip6tables 1).
-FAKE_IPT_REFUSE=<text>: a call with it always fails (no such match)."""
+FAKE_IPT_REFUSE=<text>: a call with it always fails (no such match).
+FAKE_IPT_LOG=<file>: every call is a line in it."""
 import json, os, sys
 
 v, args = sys.argv[1], sys.argv[2:]
@@ -13,6 +14,8 @@ path = os.path.join(os.environ["FAKE_IPT"], v + ".json")
 t = json.load(open(path)) if os.path.exists(path) else {"INPUT": [], "FORWARD": [], "OUTPUT": []}
 op, chain, rest = args[0], args[1], args[2:]
 call = " ".join(["iptables" if v == "4" else "ip6tables"] + args)
+if os.environ.get("FAKE_IPT_LOG"):
+    open(os.environ["FAKE_IPT_LOG"], "a").write(call + "\n")
 
 busy = os.path.join(os.environ["FAKE_IPT"], "busy")
 if os.path.exists(busy):
