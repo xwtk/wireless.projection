@@ -3,6 +3,9 @@
 # iptrules) takes their ports only on the wired link: Ioniq 6 USA, Elantra N 260903 (#126). NEM_WPP,
 # first in INPUT, accepts them on wlan0 from the hotspot's own addresses; checked every 10 s, because
 # the stock firewall and Wi-Fi restarts take it out again. On cars that never blocked them it changes nothing.
+# While projection.carplay-aa has an external USB adapter in use (its marker names tether), the same rules go in
+# for tether too, over IPv4 from any address: the adapter's package picks its subnet. Every other car keeps the wlan0 rules
+# alone, also one with a tether interface of its own.
 # The first check waits until Android is up: see booted().
 # It also keeps Settings.Global wifi_ap_on at 1: the Hyundai US image's WifiService (Sonata, Elantra,
 # Ioniq 6...) brings the projection AP up at boot only when that is 1 and the car's own Wi-Fi client is off,
@@ -34,6 +37,9 @@ N4=1
 N6=2
 for _p in $TCP4 $UDP4; do N4=$((N4 + 2)); done
 for _p in $ALL6 $ALL6; do N6=$((N6 + 2)); done
+W4=$N4 # wlan0's alone; tether doubles them
+W6=$N6
+TETHER=0
 nl='
 '
 # v args. "Try again": another iptables wrote the table at the same moment (netd, at boot), and this change isn't in.
@@ -80,6 +86,12 @@ add() { # one rule for up(): n counts those in, late those iptables was too busy
         0) n=$((n + 1)) ;;
         4) late=$((late + 1)) ;;
     esac
+    [ $TETHER = 1 ] || return 0
+    if [ $v = 6 ]; then ipt 6 -A $C -i tether -s $net "$@" -j ACCEPT; else ipt 4 -A $C -i tether "$@" -j ACCEPT; fi
+    case $? in
+        0) n=$((n + 1)) ;;
+        4) late=$((late + 1)) ;;
+    esac
 }
 
 up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the LATE ones the next check is to put in
@@ -100,7 +112,10 @@ up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the 
         done
     done
     [ $v = 6 ] && add -p icmpv6
-    [ $v = 4 ] && [ $ADB = 1 ] && ipt 4 -A $C -i wlan0 -p tcp --dport $ADB_PORT -j ACCEPT # not in N4: ok() counts it apart
+    if [ $v = 4 ] && [ $ADB = 1 ]; then # not in N4: ok() counts these apart
+        ipt 4 -A $C -i wlan0 -p tcp --dport $ADB_PORT -j ACCEPT
+        [ $TETHER = 1 ] && ipt 4 -A $C -i tether -p tcp --dport $ADB_PORT -j ACCEPT
+    fi
     ipt $v -I INPUT 1 -j $C
     LATE=$late
     eval N$v=$((n + late))
@@ -109,14 +124,14 @@ up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the 
 ok() { # v, with IN its INPUT chain: our jump is INPUT's first rule, the chain holds every rule, and the ADB rule only while ADB is on
     local out l first= have=0 adb=0 want=0 n o=$IFS cmd=iptables
     eval n=\$N$1
-    [ $1 = 4 ] && want=$ADB
+    [ $1 = 4 ] && want=$((ADB * (1 + TETHER)))
     [ $1 = 6 ] && cmd=ip6tables
     IFS=$nl
     for l in $IN; do case $l in "-A "*) first=$l; break ;; esac; done
     out=$($cmd -S $C 2>/dev/null) || { IFS=$o; return 1; }
     for l in $out; do
         case $l in
-            "-A $C -i wlan0 -p tcp"*"--dport $ADB_PORT -j ACCEPT") adb=$((adb + 1)) ;;
+            "-A $C -i wlan0 -p tcp"*"--dport $ADB_PORT -j ACCEPT"|"-A $C -i tether -p tcp"*"--dport $ADB_PORT -j ACCEPT") adb=$((adb + 1)) ;;
             "-A "*) have=$((have + 1)) ;;
         esac
     done
@@ -161,10 +176,17 @@ booted() {
 }
 
 keep() {
-    local v cmd
+    local v cmd t=0 m=
     case $(getprop init.svc.iptrules) in running|restarting) return ;; esac # the stock firewall is loading
     ADB=0
     tcp_on && ADB=1
+    [ -f "$PN" ] && IFS= read -r m < "$PN"
+    case $m in "external tether "*) [ -d "$EWF_ROOT/sys/class/net/tether" ] && t=1 ;; esac
+    if [ $t != $TETHER ]; then # adapter plugged in or out: ok() finds the wrong count and the chain is filled again
+        TETHER=$t
+        N4=$((W4 * (1 + t)))
+        N6=$((W6 * (1 + t)))
+    fi
     for v in 4 6; do
         cmd=iptables
         [ $v = 6 ] && cmd=ip6tables
