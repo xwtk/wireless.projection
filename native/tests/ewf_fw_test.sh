@@ -160,12 +160,17 @@ $SH "$FW" once > /dev/null
 check "no Manager setting, port 0: off" '[ "$(adb)" = 0 ]'
 rm -f "$W/adb_port"
 
-# an external USB adapter's interface: its rules are there only while it is
+# an external USB adapter in use: its rules are there only while it is
+PN=$EWF_ROOT/data/nemesis/epp/state/projection_net
 tether() { "$1" -S NEM_WPP | grep -c -- "-i tether " || true; }
 rm -f "$W"/*.json
 $SH "$FW" once > /dev/null
 check "no adapter: no tether rule" '[ "$(tether iptables)" = 0 ] && [ "$(tether ip6tables)" = 0 ] && [ "$(count iptables)" = 35 ]'
 mkdir -p "$EWF_ROOT/sys/class/net/tether"
+check "a tether interface, no adapter in use: nothing changes" '[ -z "$($SH "$FW" once)" ] && [ "$(tether iptables)" = 0 ] && [ "$(tether ip6tables)" = 0 ]'
+echo "external-unavailable sync" > "$PN"
+check "a tether interface, external mode failed: nothing changes" '[ -z "$($SH "$FW" once)" ] && [ "$(tether iptables)" = 0 ]'
+echo "external tether MyHotspot" > "$PN"
 $SH "$FW" once > /dev/null
 check "adapter in: every rule for tether too" '[ "$(tether iptables)" = 35 ] && [ "$(tether ip6tables)" = 38 ] && [ "$(count iptables)" = 70 ] && [ "$(count ip6tables)" = 76 ]'
 check "adapter in: a second run changes nothing" '[ -z "$($SH "$FW" once)" ]'
@@ -173,10 +178,10 @@ echo 1 > "$W/adb_en"
 $SH "$FW" once > /dev/null
 check "adapter in, Wireless ADB on: 5555 on both" '[ "$(adb)" = 1 ] && [ "$(iptables -S NEM_WPP | grep -c -- "-i tether -p tcp --dport 5555 -j ACCEPT")" = 1 ] && [ "$(count iptables)" = 72 ]'
 check "adapter in, Wireless ADB on: a second run changes nothing" '[ -z "$($SH "$FW" once)" ]'
-rm -f "$W/adb_en"
-rmdir "$EWF_ROOT/sys/class/net/tether"
+rm -f "$W/adb_en" "$PN"
 $SH "$FW" once > /dev/null
 check "adapter out: the wlan0 rules alone again" '[ "$(tether iptables)" = 0 ] && [ "$(tether ip6tables)" = 0 ] && [ "$(count iptables)" = 35 ] && [ "$(count ip6tables)" = 38 ]'
+rmdir "$EWF_ROOT/sys/class/net/tether"
 
 # bin/lp-edit featurexml: DN822 260507 excludes wifihotspot (no AP); EV6 already has it commented
 LP=$ROOT/bin/lp-edit

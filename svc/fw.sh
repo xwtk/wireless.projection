@@ -3,8 +3,9 @@
 # iptrules) takes their ports only on the wired link: Ioniq 6 USA, Elantra N 260903 (#126). NEM_WPP,
 # first in INPUT, accepts them on wlan0 from the hotspot's own addresses; checked every 10 s, because
 # the stock firewall and Wi-Fi restarts take it out again. On cars that never blocked them it changes nothing.
-# While an external USB adapter's interface, tether, exists, the same rules go in for it too, from any address:
-# the adapter's package picks its subnet. Cars without one keep the wlan0 rules alone.
+# While projection.carplay-aa has an external USB adapter in use (its marker names tether), the same rules go in
+# for tether too, from any address: the adapter's package picks its subnet. Every other car keeps the wlan0 rules
+# alone, also one with a tether interface of its own.
 # The first check waits until Android is up: see booted().
 # It also keeps Settings.Global wifi_ap_on at 1: the Hyundai US image's WifiService (Sonata, Elantra,
 # Ioniq 6...) brings the projection AP up at boot only when that is 1 and the car's own Wi-Fi client is off,
@@ -175,11 +176,12 @@ booted() {
 }
 
 keep() {
-    local v cmd t=0
+    local v cmd t=0 m=
     case $(getprop init.svc.iptrules) in running|restarting) return ;; esac # the stock firewall is loading
     ADB=0
     tcp_on && ADB=1
-    [ -d "$EWF_ROOT/sys/class/net/tether" ] && t=1
+    [ -f "$PN" ] && IFS= read -r m < "$PN"
+    case $m in "external tether "*) [ -d "$EWF_ROOT/sys/class/net/tether" ] && t=1 ;; esac
     if [ $t != $TETHER ]; then # adapter plugged in or out: ok() finds the wrong count and the chain is filled again
         TETHER=$t
         N4=$((W4 * (1 + t)))
@@ -194,7 +196,7 @@ keep() {
         down $v
         up $v
         [ $LATE = 0 ] || { say "IPv$v: iptables busy, $LATE hotspot rules left for the next check"; continue; }
-        if [ $v = 4 ] && [ $ADB = 1 ]; then say "IPv4: $N4 hotspot rules in, Wireless ADB open"; else eval say "IPv$v: \$N$v hotspot rules in"; fi
+        if [ $v = 4 ] && [ $ADB = 1 ]; then say "IPv4: $N4 hotspot rules in, Wireless ADB open on wlan0"; else eval say "IPv$v: \$N$v hotspot rules in"; fi
     done
 }
 
