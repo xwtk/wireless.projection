@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # Wireless CarPlay and Android Auto through the hotspot. Some builds' stock firewall (init service
 # iptrules) takes their ports only on the wired link: Ioniq 6 USA, Elantra N 260903 (#126). NEM_WPP,
-# first in INPUT, accepts them on wlan0 from the hotspot's own addresses; checked every 10 s, because
+# first in INPUT, accepts them on wlan0 from the hotspot's own addresses and on tether (the external USB
+# adapter's interface, no source filter: its subnet is the adapter package's); checked every 10 s, because
 # the stock firewall and Wi-Fi restarts take it out again. On cars that never blocked them it changes nothing.
 # The first check waits until Android is up: see booted().
 # It also keeps Settings.Global wifi_ap_on at 1: the Hyundai US image's WifiService (Sonata, Elantra,
@@ -12,8 +13,8 @@
 # On images whose framework broadcasts the hotspot's network for the projection AP (no ConnectivitySSID in
 # services.odex: Sonata, Elantra, K5...), the projection network the phone is told is kept equal to the
 # hotspot's, checked whenever the AP configuration file changes (#143).
-# While Wireless ADB is on, the chain also accepts TCP 5555 on wlan0 from anywhere (a car on a home network
-# as a Wi-Fi client); the stock firewall drops it otherwise (#137).
+# While Wireless ADB is on, the chain also accepts TCP 5555 on wlan0 and tether from anywhere (a car on a
+# home network as a Wi-Fi client); the stock firewall drops it otherwise (#137).
 #   fw.sh        keep (the service)
 #   fw.sh down   take everything out (preuninstall)
 #   fw.sh once   one check, then exit
@@ -29,11 +30,12 @@ SPLIT=0
 TCP4="5000:5001 5020 5353 6000:6003 6011 6020 6030 7000 40515"
 UDP4="5000:5001 5020 5353 6000:6003 6011 6020 6030 7000"
 ALL6="5000:5001 5020 5353 6000:6003 6011 6020 6030 6031 7000"
-# rules each chain should hold (replies, one per port each way, and ICMPv6); up() leaves out any the unit refuses
-N4=1
-N6=2
-for _p in $TCP4 $UDP4; do N4=$((N4 + 2)); done
-for _p in $ALL6 $ALL6; do N6=$((N6 + 2)); done
+# rules each chain should hold (replies, one per port each way, and ICMPv6, on wlan0 and tether); up() leaves
+# out any the unit refuses
+N4=2
+N6=4
+for _p in $TCP4 $UDP4; do N4=$((N4 + 4)); done
+for _p in $ALL6 $ALL6; do N6=$((N6 + 4)); done
 nl='
 '
 # v args. "Try again": another iptables wrote the table at the same moment (netd, at boot), and this change isn't in.
@@ -80,6 +82,11 @@ add() { # one rule for up(): n counts those in, late those iptables was too busy
         0) n=$((n + 1)) ;;
         4) late=$((late + 1)) ;;
     esac
+    ipt $v -A $C -i tether "$@" -j ACCEPT
+    case $? in
+        0) n=$((n + 1)) ;;
+        4) late=$((late + 1)) ;;
+    esac
 }
 
 up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the LATE ones the next check is to put in
@@ -100,16 +107,19 @@ up() { # v: fill the chain, then jump to it first; N<v> = the rules in, and the 
         done
     done
     [ $v = 6 ] && add -p icmpv6
-    [ $v = 4 ] && [ $ADB = 1 ] && ipt 4 -A $C -i wlan0 -p tcp --dport $ADB_PORT -j ACCEPT # not in N4: ok() counts it apart
+    if [ $v = 4 ] && [ $ADB = 1 ]; then
+        ipt 4 -A $C -i wlan0 -p tcp --dport $ADB_PORT -j ACCEPT
+        ipt 4 -A $C -i tether -p tcp --dport $ADB_PORT -j ACCEPT
+    fi
     ipt $v -I INPUT 1 -j $C
     LATE=$late
     eval N$v=$((n + late))
 }
 
-ok() { # v, with IN its INPUT chain: our jump is INPUT's first rule, the chain holds every rule, and the ADB rule only while ADB is on
+ok() { # v, with IN its INPUT chain: our jump is INPUT's first rule, the chain holds every rule, and the ADB rules only while ADB is on
     local out l first= have=0 adb=0 want=0 n o=$IFS cmd=iptables
     eval n=\$N$1
-    [ $1 = 4 ] && want=$ADB
+    [ $1 = 4 ] && want=$((ADB * 2))
     [ $1 = 6 ] && cmd=ip6tables
     IFS=$nl
     for l in $IN; do case $l in "-A "*) first=$l; break ;; esac; done
@@ -117,6 +127,7 @@ ok() { # v, with IN its INPUT chain: our jump is INPUT's first rule, the chain h
     for l in $out; do
         case $l in
             "-A $C -i wlan0 -p tcp"*"--dport $ADB_PORT -j ACCEPT") adb=$((adb + 1)) ;;
+            "-A $C -i tether -p tcp"*"--dport $ADB_PORT -j ACCEPT") adb=$((adb + 1)) ;;
             "-A "*) have=$((have + 1)) ;;
         esac
     done
@@ -174,7 +185,7 @@ keep() {
         down $v
         up $v
         [ $LATE = 0 ] || { say "IPv$v: iptables busy, $LATE hotspot rules left for the next check"; continue; }
-        if [ $v = 4 ] && [ $ADB = 1 ]; then say "IPv4: $N4 hotspot rules in, Wireless ADB open on wlan0"; else eval say "IPv$v: \$N$v hotspot rules in"; fi
+        if [ $v = 4 ] && [ $ADB = 1 ]; then say "IPv4: $N4 hotspot rules in, Wireless ADB open on wlan0 and tether"; else eval say "IPv$v: \$N$v hotspot rules in"; fi
     done
 }
 

@@ -142,7 +142,13 @@ public final class NemAp {
 
     static void restore() throws Exception {
         Object c = call("getWifiApConfiguration", new Class<?>[0]);
-        if (c == null) return;
+        if (c == null) {
+            // no framework AP config to restore to: still fix the projection softap entry, so a stale
+            // external hotspot is not left behind on a tether-only uninstall
+            if (SoftapEntry.copy(new java.io.File(SOFTAP), 0, 1))
+                System.out.println("projection softap entry set to the hotspot's");
+            return;
+        }
         String ssid = (String) get(c, "SSID"), psk = (String) get(c, "preSharedKey");
         BitSet km = (BitSet) get(c, "allowedKeyManagement");
         boolean ok = ssid != null && ssid.length() > 0 && psk != null && psk.length() >= 8

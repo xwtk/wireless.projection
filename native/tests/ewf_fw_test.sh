@@ -65,9 +65,10 @@ echo "dex ConnectivitySSID" > "$EWF_ROOT/system/framework/services.odex"
 rm -f "$W/nemap.log"
 $SH "$FW" once > /dev/null
 check "EV6/Ioniq 5 image (broadcasts the projection network): no sync" '[ ! -e "$W/nemap.log" ]'
-check "first run puts both chains in" '[ "$(first)" = "-A INPUT -j NEM_WPP" ] && [ "$(count iptables)" = 35 ] && [ "$(count ip6tables)" = 38 ]'
-check "first run says so" 'echo "$out" | grep -q "IPv4: 35 hotspot rules in"'
+check "first run puts both chains in" '[ "$(first)" = "-A INPUT -j NEM_WPP" ] && [ "$(count iptables)" = 70 ] && [ "$(count ip6tables)" = 76 ]'
+check "first run says so" 'echo "$out" | grep -q "IPv4: 70 hotspot rules in"'
 check "replies to the car's connections come first (#129)" '[ "$(ip6tables -S NEM_WPP | grep -m1 "^-A ")" = "-A NEM_WPP -i wlan0 -s fe80::/10 -m state --state ESTABLISHED,RELATED -j ACCEPT" ]'
+check "the external adapter's tether interface gets the same rules, without a source filter" '[ "$(iptables -S NEM_WPP | grep -c -- "-i tether ")" = 35 ] && [ "$(ip6tables -S NEM_WPP | grep -c -- "-i tether ")" = 38 ]'
 check "a second run changes nothing" '[ -z "$($SH "$FW" once)" ]'
 
 iptables -D INPUT -j NEM_WPP
@@ -81,7 +82,7 @@ check "a stock jump ahead of ours: moved back first" '[ "$(first)" = "-A INPUT -
 
 iptables -D NEM_WPP -i wlan0 -s 192.168.0.0/24 -p tcp --dport 7000 -j ACCEPT
 $SH "$FW" once > /dev/null
-check "a lost rule is put back" '[ "$(count iptables)" = 35 ]'
+check "a lost rule is put back" '[ "$(count iptables)" = 70 ]'
 
 # with everything in place a check only reads: INPUT and our chain, once each, per IP version
 : > "$W/calls"
@@ -94,14 +95,14 @@ check "down keeps the stock rules" '[ "$(iptables -S INPUT | grep -c "^-A ")" = 
 
 rm -f "$W"/*.json
 FAKE_IPT_NO6=1 $SH "$FW" once > /dev/null
-check "no IPv6 firewall: IPv4 only" '[ "$(count iptables)" = 35 ]'
+check "no IPv6 firewall: IPv4 only" '[ "$(count iptables)" = 70 ]'
 
 # another iptables (netd, the stock firewall) writing at the same moment: exit 4, "Try again", the rule not in (#190)
 rm -f "$W"/*.json
 printf '%s\n' '1 iptables -N NEM_WPP' '1 iptables -A NEM_WPP -i wlan0 -s 192.168.0.0/24 -m state' '2 iptables -A NEM_WPP -i wlan0 -s 192.168.0.0/24 -p tcp --dport 7000' \
     '1 iptables -I INPUT' '1 ip6tables -A NEM_WPP -i wlan0 -s fe80::/10 -p icmpv6' > "$W/busy"
 out=$($SH "$FW" once 2>/dev/null)
-check "iptables busy for a moment: every rule is in" '[ "$(count iptables)" = 35 ] && [ "$(count ip6tables)" = 38 ] && [ "$(first)" = "-A INPUT -j NEM_WPP" ]'
+check "iptables busy for a moment: every rule is in" '[ "$(count iptables)" = 70 ] && [ "$(count ip6tables)" = 76 ] && [ "$(first)" = "-A INPUT -j NEM_WPP" ]'
 check "iptables busy for a moment: no rule is in twice" '[ -z "$(iptables -S NEM_WPP | sort | uniq -d)" ]'
 rm -f "$W/busy"; $SH "$FW" once > /dev/null
 printf '%s\n' '1 iptables -D INPUT' '1 iptables -F NEM_WPP' '1 iptables -X NEM_WPP' > "$W/busy"
@@ -129,20 +130,20 @@ echo '8 iptables -A NEM_WPP -i wlan0 -s 192.168.0.0/24 -p tcp --dport 7000' > "$
 echo '8 ip6tables -A NEM_WPP -i wlan0 -s fe80::/10 -p icmpv6' >> "$W/busy"
 serve init.svc.iptrules
 check "Android up: asked once, so an install clearing it stops nothing" '[ "$(asked sys.boot_completed)" = 1 ] && [ "$(asked init.svc.iptrules)" -ge 3 ]'
-check "iptables busy for longer: the missing rules go in on a later check" '[ "$(count iptables)" = 35 ] && [ "$(count ip6tables)" = 38 ]'
+check "iptables busy for longer: the missing rules go in on a later check" '[ "$(count iptables)" = 70 ] && [ "$(count ip6tables)" = 76 ]'
 rm -f "$W/busy" "$W"/*.json
 FAKE_IPT_REFUSE="-m state" serve init.svc.iptrules
-check "a rule this unit never takes: the others are in, and stay" '[ "$(asked init.svc.iptrules)" -ge 3 ] && [ "$(count iptables)" = 34 ] && [ "$(grep -c "IPv4: 34 hotspot rules in" "$W/serve.log")" = 1 ]'
+check "a rule this unit never takes: the others are in, and stay" '[ "$(asked init.svc.iptrules)" -ge 3 ] && [ "$(count iptables)" = 68 ] && [ "$(grep -c "IPv4: 68 hotspot rules in" "$W/serve.log")" = 1 ]'
 rm -f "$W/bin/sleep"
 
-# Wireless ADB (#137): TCP 5555 on wlan0, from anywhere, only while it is on
+# Wireless ADB (#137): TCP 5555 on wlan0 and tether, from anywhere, only while it is on
 rm -f "$W"/*.json
 $SH "$FW" once > /dev/null
 adb() { iptables -S NEM_WPP | grep -c -- "-i wlan0 -p tcp --dport 5555 -j ACCEPT" || true; }
 check "Wireless ADB off: 5555 stays closed" '[ "$(adb)" = 0 ]'
 echo 1 > "$W/adb_en"
 out=$($SH "$FW" once)
-check "Wireless ADB on: 5555 opened, the hotspot rules kept" '[ "$(adb)" = 1 ] && [ "$(count iptables)" = 36 ] && [ "$(first)" = "-A INPUT -j NEM_WPP" ] && echo "$out" | grep -q "Wireless ADB open"'
+check "Wireless ADB on: 5555 opened on wlan0 and tether, the hotspot rules kept" '[ "$(adb)" = 1 ] && [ "$(iptables -S NEM_WPP | grep -c -- "-i tether -p tcp --dport 5555 -j ACCEPT")" = 1 ] && [ "$(count iptables)" = 72 ] && [ "$(first)" = "-A INPUT -j NEM_WPP" ] && echo "$out" | grep -q "Wireless ADB open"'
 check "Wireless ADB on: no IPv6 rule for it" '! ip6tables -S NEM_WPP | grep -q 5555'
 check "Wireless ADB on: a second run changes nothing" '[ -z "$($SH "$FW" once)" ]'
 iptables -D INPUT -j NEM_WPP
@@ -151,7 +152,7 @@ $SH "$FW" once > /dev/null
 check "Wireless ADB on, stock reload: 5555 back, once" '[ "$(adb)" = 1 ] && [ "$(first)" = "-A INPUT -j NEM_WPP" ]'
 echo 0 > "$W/adb_en"; echo 5555 > "$W/adb_port"
 $SH "$FW" once > /dev/null
-check "Wireless ADB turned off in the Manager: 5555 closed, hotspot rules kept" '[ "$(adb)" = 0 ] && [ "$(count iptables)" = 35 ]'
+check "Wireless ADB turned off in the Manager: 5555 closed, hotspot rules kept" '[ "$(adb)" = 0 ] && [ "$(count iptables)" = 70 ]'
 rm -f "$W/adb_en"
 $SH "$FW" once > /dev/null
 check "no Manager setting, adb port set: on (as host.c tcp_adb_is_on)" '[ "$(adb)" = 1 ]'
