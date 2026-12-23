@@ -4,7 +4,7 @@
 # first in INPUT, accepts them on wlan0 from the hotspot's own addresses; checked every 10 s, because
 # the stock firewall and Wi-Fi restarts take it out again. On cars that never blocked them it changes nothing.
 # While projection.carplay-aa has an external USB adapter in use (its marker names tether), the same rules go in
-# for tether too, from any address: the adapter's package picks its subnet. Every other car keeps the wlan0 rules
+# for tether too, over IPv4 from any address: the adapter's package picks its subnet. Every other car keeps the wlan0 rules
 # alone, also one with a tether interface of its own.
 # The first check waits until Android is up: see booted().
 # It also keeps Settings.Global wifi_ap_on at 1: the Hyundai US image's WifiService (Sonata, Elantra,
@@ -87,7 +87,7 @@ add() { # one rule for up(): n counts those in, late those iptables was too busy
         4) late=$((late + 1)) ;;
     esac
     [ $TETHER = 1 ] || return 0
-    ipt $v -A $C -i tether "$@" -j ACCEPT
+    if [ $v = 6 ]; then ipt 6 -A $C -i tether -s $net "$@" -j ACCEPT; else ipt 4 -A $C -i tether "$@" -j ACCEPT; fi
     case $? in
         0) n=$((n + 1)) ;;
         4) late=$((late + 1)) ;;

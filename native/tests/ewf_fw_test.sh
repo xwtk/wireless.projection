@@ -173,6 +173,7 @@ check "a tether interface, external mode failed: nothing changes" '[ -z "$($SH "
 echo "external tether MyHotspot" > "$PN"
 $SH "$FW" once > /dev/null
 check "adapter in: every rule for tether too" '[ "$(tether iptables)" = 35 ] && [ "$(tether ip6tables)" = 38 ] && [ "$(count iptables)" = 70 ] && [ "$(count ip6tables)" = 76 ]'
+check "adapter in: IPv6 from link-local addresses only, as on wlan0" '[ "$(ip6tables -S NEM_WPP | grep -c -- "-i tether -s fe80::/10 ")" = 38 ]'
 check "adapter in: a second run changes nothing" '[ -z "$($SH "$FW" once)" ]'
 echo 1 > "$W/adb_en"
 $SH "$FW" once > /dev/null
