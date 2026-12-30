@@ -16,11 +16,14 @@ done
 # Wireless ADB's props from $W/adb_en and $W/adb_port, sys.boot_completed from $W/boot (absent: empty); everything else
 # "stopped". Every prop asked for is a line in $W/props
 printf '#!/bin/sh\ncd %s\necho "$1" >> props\ncase "$1" in persist.service.adb.tcp.enable) cat adb_en 2>/dev/null ;; service.adb.tcp.port) cat adb_port 2>/dev/null ;; sys.boot_completed) cat boot 2>/dev/null ;; *) echo stopped ;; esac\n' "$W" > "$W/bin/getprop"
-# settings get|put global wifi_ap_on [v], in $W/ap; FAKE_SETTINGS_DOWN=1 fails like it does before zygote
-printf '#!/bin/sh\n[ -n "$FAKE_SETTINGS_DOWN" ] && exit 1\nf=%s/ap\nif [ "$1" = put ]; then echo "$4" > "$f"; elif [ -s "$f" ]; then cat "$f"; else echo null; fi\n' "$W" > "$W/bin/settings"
-# bin/nemap.jar through app_process: each command (sync|up) and its class path go to $W/nemap.log
-printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\nexit 0\n' "$W" > "$W/bin/app_process"
+# settings get|put global wifi_ap_on [v], in $W/ap, and wifi_on in $W/wifi_on; FAKE_SETTINGS_DOWN=1 fails like it does before zygote
+printf '#!/bin/sh\n[ -n "$FAKE_SETTINGS_DOWN" ] && exit 1\nf=%s/ap\n[ "$3" = wifi_on ] && f=${f%%ap}wifi_on\nif [ "$1" = put ]; then echo "$4" > "$f"; elif [ -s "$f" ]; then cat "$f"; else echo null; fi\n' "$W" > "$W/bin/settings"
+# bin/nemap.jar through app_process: each command (sync|up|boot) and its class path go to $W/nemap.log. boot exits with $W/bootrc's first
+# line, which is used up, or 0; what it is told (seen) goes to $W/seen
+printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\n[ "$3" = boot ] || exit 0\ncd %s\necho "$4" >> seen\nr=$(sed -n 1p bootrc 2>/dev/null)\n[ -s bootrc ] && sed -i 1d bootrc\n[ "${r:-0}" = 0 ] && echo "Wi-Fi was left on"\nexit ${r:-0}\n' "$W" "$W" > "$W/bin/app_process"
 printf '#!/bin/sh\nmd5sum "$@"\n' > "$W/bin/md5"
+# toolbox ifconfig: eth0's address is $W/eth0; setting one is also a line in $W/eth0.set
+printf '#!/bin/sh\ncd %s\n[ -n "$2" ] && { echo "$2" >> eth0.set; echo "$2" > eth0; exit 0; }\necho "$1: ip $(cat eth0 2>/dev/null || echo 0.0.0.0) mask 255.255.255.0 flags [up broadcast running multicast]"\n' "$W" > "$W/bin/ifconfig"
 chmod +x "$W/bin/"*
 # the unit's files under EWF_ROOT: a Hyundai/Kia main image (services.odex without ConnectivitySSID)
 export EWF_ROOT=$W/root
@@ -113,11 +116,11 @@ check "iptables busy on down: everything still comes out" '! iptables -S NEM_WPP
 # afterwards. A short sleep where the shell takes ours
 printf '#!/bin/sh\nexec /bin/sleep 0.2\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
 asked() { grep -cx "$1" "$W/props" || true; }
-serve() { # prop
+serve() { # prop [times asked for, 3]
     : > "$W/props"
     $SH "$FW" > "$W/serve.log" 2>/dev/null &
     local pid=$! i=0
-    while [ $i -lt 600 ] && [ "$(asked "$1")" -lt 3 ]; do /bin/sleep 0.2; i=$((i + 1)); done
+    while [ $i -lt 600 ] && [ "$(asked "$1")" -lt ${2:-3} ]; do /bin/sleep 0.2; i=$((i + 1)); done
     kill $pid 2>/dev/null; wait $pid 2>/dev/null || true
 }
 rm -f "$W"/*.json
@@ -159,6 +162,57 @@ echo 0 > "$W/adb_port"
 $SH "$FW" once > /dev/null
 check "no Manager setting, port 0: off" '[ "$(adb)" = 0 ]'
 rm -f "$W/adb_port"
+
+# Wireless ADB's address on eth0, in the hotspot's network (#190)
+check "eth0 without an address: left alone" '[ ! -e "$W/eth0.set" ]'
+echo 192.168.0.123 > "$W/eth0"
+out=$($SH "$FW" once)
+check "Wireless ADB's address on eth0: taken off, and said" '[ "$(cat "$W/eth0.set")" = 0.0.0.0 ] && echo "$out" | grep -q "192.168.0.123"'
+check "Wireless ADB's address on eth0: taken off once" '[ -z "$($SH "$FW" once)" ] && [ "$(grep -c . "$W/eth0.set")" = 1 ]'
+rm -f "$W/eth0.set"
+for a in 192.168.0.12 192.168.0.124 10.0.0.5; do echo $a > "$W/eth0"; $SH "$FW" once > /dev/null; done
+check "any other address on eth0: left alone" '[ ! -e "$W/eth0.set" ]'
+printf '#!/bin/sh\nexec /bin/sleep 0.2\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
+rm -f "$W/boot"
+echo 192.168.0.123 > "$W/eth0"
+serve sys.boot_completed
+check "Android still booting: the service already takes it off" '[ "$(cat "$W/eth0")" = 0.0.0.0 ]'
+rm -f "$W/bin/sleep" "$W/eth0" "$W/eth0.set"
+
+# Wi-Fi left on before the restart (wifi_on=1): off again once per boot, and never this drive's own
+printf '#!/bin/sh\nexec /bin/sleep 0.1\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
+mkdir -p "$EWF_ROOT/proc"
+boots() { grep -c '^boot ' "$W/nemap.log" || true; }
+drive() { # uptime wifi_on [checks, 3]: the service for that many once Android is up
+    rm -f "$W"/*.json; : > "$W/nemap.log"; echo "$1.50 1.00" > "$EWF_ROOT/proc/uptime"; echo "$2" > "$W/wifi_on"
+    serve init.svc.iptrules ${3:-3}
+}
+echo 1 > "$W/boot"
+drive 9 1
+check "Wi-Fi left on: turned off once after the restart, and said" '[ "$(boots)" = 1 ] && grep -q "Wi-Fi was left on" "$W/serve.log"'
+printf '3\n' > "$W/bootrc"
+drive 9 1
+check "Wi-Fi left on, the firmware not there yet: looked at again" '[ "$(boots)" = 2 ]'
+printf '4\n4\n4\n4\n' > "$W/bootrc"; rm -f "$W/seen"
+drive 9 1 6
+check "Wi-Fi left on, the AP up first: looked at until the firmware is done" '[ "$(boots)" = 3 ]'
+check "after the AP was up, NemAp is told: client Wi-Fi on is the user's" '[ "$(sort "$W/seen" | tr "\n" ,)" = ",seen,seen," ]'
+printf '1\n' > "$W/bootrc"
+drive 9 1 6
+check "NemAp fails: not tried again" '[ "$(boots)" = 1 ]'
+rm -f "$W/bootrc"
+drive 9 0
+check "Wi-Fi was off: left alone" '[ "$(boots)" = 0 ]'
+drive 900 1
+check "service started again during a drive: the Wi-Fi in use stays on" '[ "$(boots)" = 0 ]'
+mkdir -p "$EWF_ROOT/data/nemesis/epp/state"; echo "external tether MyHotspot" > "$EWF_ROOT/data/nemesis/epp/state/projection_net"
+drive 9 1
+check "Wi-Fi left on, projection on a USB adapter: left alone" '[ "$(boots)" = 0 ]'
+rm -f "$EWF_ROOT/data/nemesis/epp/state/projection_net" "$W/boot"
+echo 9.50 1.00 > "$EWF_ROOT/proc/uptime"; echo 1 > "$W/wifi_on"; : > "$W/nemap.log"
+serve sys.boot_completed
+check "Wi-Fi left on, Android still booting: nothing yet" '[ "$(boots)" = 0 ]'
+rm -f "$W/bin/sleep" "$W/wifi_on" "$W/bootrc" "$EWF_ROOT/proc/uptime"
 
 # an external USB adapter in use: its rules are there only while it is
 PN=$EWF_ROOT/data/nemesis/epp/state/projection_net

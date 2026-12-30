@@ -12,16 +12,23 @@
 # and a car without stock wireless never sets it. EV6 and Ioniq 5 start the AP regardless (it only logs it).
 # A shutdown through Android saves it as 0 again, so when it was 0 at boot the AP is started now, through
 # bin/nemap.jar (native/NemAp.java), not only from the next boot (#143).
+# Wi-Fi left on is off again after a restart, on every car: EV6 and Ioniq 5 firmware does that itself, but the Hyundai/Kia
+# main images turn client Wi-Fi back on at boot in place of the projection AP, at every restart until it is turned off.
 # On images whose framework broadcasts the hotspot's network for the projection AP (no ConnectivitySSID in
 # services.odex: Sonata, Elantra, K5...), the projection network the phone is told is kept equal to the
 # hotspot's, checked whenever the AP configuration file changes (#143).
 # While Wireless ADB is on, the chain also accepts TCP 5555 on wlan0 from anywhere (a car on a home network
 # as a Wi-Fi client); the stock firewall drops it otherwise (#137).
+# With persist.service.adb.tcp.enable=1 (or swverify=mat) init also gives the unused wired port, eth0, 192.168.0.123.
+# That is the hotspot's network, and eth0's route is the older one: the car's DHCP answers leave through eth0, the
+# phone never gets an address, and wireless CarPlay and Android Auto fail at every boot (#190). adbd listens on every
+# interface, so the address is taken off again.
 #   fw.sh        keep (the service)
 #   fw.sh down   take everything out (preuninstall)
 #   fw.sh once   one check, then exit
 C=NEM_WPP
 ADB_PORT=5555
+ADB_IP=192.168.0.123
 D=${0%/*}/..
 # EWF_ROOT is only set by tests/ewf_fw_test.sh
 SVC=$EWF_ROOT/system/framework/services.odex
@@ -71,6 +78,11 @@ tcp_on() { # Wireless ADB is on: the same rule as NEMESIS host.c tcp_adb_is_on()
     p=$(getprop service.adb.tcp.port)
     case $p in ''|*[!0-9]*) return 1 ;; esac
     [ "$p" -gt 0 ]
+}
+
+unclash() { # only init's own address: any other on eth0 is somebody's wired network
+    case $(ifconfig eth0 2>/dev/null) in *" $ADB_IP "*) ;; *) return ;; esac
+    ifconfig eth0 0.0.0.0 && say "eth0: $ADB_IP (Wireless ADB) taken off, it is in the hotspot's network"
 }
 
 down() { # v
@@ -175,6 +187,33 @@ booted() {
     BOOTED=1
 }
 
+lastwifi() { # once per boot: client Wi-Fi the firmware turned on again gives way to the projection AP
+    local r rc
+    case $WIFI in
+        0) return ;;
+        ask) # asked as soon as Android answers: a 1 is from before the restart
+            case $(settings get global wifi_on 2>/dev/null) in
+                1) WIFI=6 ;;
+                0|null) WIFI=0; return ;;
+                *) return ;;
+            esac ;;
+    esac
+    [ -n "$BOOTED" ] || return
+    case $(cat "$PN" 2>/dev/null) in external*) WIFI=0; return ;; esac # projection isn't on wlan0
+    r=$(nemap boot $APSEEN)
+    rc=$?
+    [ -n "$r" ] && say "$r"
+    WIFI=$((WIFI - 1))
+    case $rc in
+        3) ;; # neither client Wi-Fi nor an AP yet
+        4) # an AP is up. The firmware gets to Wi-Fi about 15 s after Android is up and may save it as on again: looked
+           # at until then, but client Wi-Fi that is on from here is the user's
+            APSEEN=seen
+            [ $WIFI -lt 4 ] && WIFI=0 ;;
+        *) WIFI=0 ;;
+    esac
+}
+
 keep() {
     local v cmd t=0 m=
     case $(getprop init.svc.iptrules) in running|restarting) return ;; esac # the stock firewall is loading
@@ -201,10 +240,19 @@ keep() {
 }
 
 if [ "$1" = down ]; then down 4; down 6; exit 0; fi
-if [ "$1" = once ]; then apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
+if [ "$1" = once ]; then unclash; apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
+# only when started by a boot: started again later (an update), the Wi-Fi that is on is this drive's
+WIFI=0
+APSEEN=
+UP=
+[ -r "$EWF_ROOT/proc/uptime" ] && IFS= read -r UP < "$EWF_ROOT/proc/uptime"
+UP=${UP%%.*}
+[ -n "$UP" ] && [ "$UP" -lt 60 ] && WIFI=ask
 while :; do
+    unclash
     apon
     [ -n "$APON" ] && apsync
     booted && keep
+    lastwifi
     sleep 10
 done
