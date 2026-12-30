@@ -12,6 +12,8 @@
 # and a car without stock wireless never sets it. EV6 and Ioniq 5 start the AP regardless (it only logs it).
 # A shutdown through Android saves it as 0 again, so when it was 0 at boot the AP is started now, through
 # bin/nemap.jar (native/NemAp.java), not only from the next boot (#143).
+# Wi-Fi left on is off again after a restart, on every car: EV6 and Ioniq 5 firmware does that itself, but the Hyundai/Kia
+# main images turn client Wi-Fi back on at boot in place of the projection AP, at every restart until it is turned off.
 # On images whose framework broadcasts the hotspot's network for the projection AP (no ConnectivitySSID in
 # services.odex: Sonata, Elantra, K5...), the projection network the phone is told is kept equal to the
 # hotspot's, checked whenever the AP configuration file changes (#143).
@@ -185,6 +187,26 @@ booted() {
     BOOTED=1
 }
 
+lastwifi() { # once per boot: client Wi-Fi the firmware turned on again gives way to the projection AP
+    local r rc
+    case $WIFI in
+        0) return ;;
+        ask) # asked as soon as Android answers: a 1 is from before the restart
+            case $(settings get global wifi_on 2>/dev/null) in
+                1) WIFI=6 ;;
+                0|null) WIFI=0; return ;;
+                *) return ;;
+            esac ;;
+    esac
+    [ -n "$BOOTED" ] || return
+    case $(cat "$PN" 2>/dev/null) in external*) WIFI=0; return ;; esac # projection isn't on wlan0
+    r=$(nemap boot)
+    rc=$?
+    [ -n "$r" ] && say "$r"
+    WIFI=$((WIFI - 1)) # the firmware may not have got to it yet: looked at for a minute
+    [ $rc = 0 ] && WIFI=0
+}
+
 keep() {
     local v cmd t=0 m=
     case $(getprop init.svc.iptrules) in running|restarting) return ;; esac # the stock firewall is loading
@@ -212,10 +234,17 @@ keep() {
 
 if [ "$1" = down ]; then down 4; down 6; exit 0; fi
 if [ "$1" = once ]; then unclash; apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
+# only when started by a boot: started again later (an update), the Wi-Fi that is on is this drive's
+WIFI=0
+UP=
+[ -r "$EWF_ROOT/proc/uptime" ] && IFS= read -r UP < "$EWF_ROOT/proc/uptime"
+UP=${UP%%.*}
+[ -n "$UP" ] && [ "$UP" -lt 60 ] && WIFI=ask
 while :; do
     unclash
     apon
     [ -n "$APON" ] && apsync
     booted && keep
+    lastwifi
     sleep 10
 done

@@ -12,7 +12,7 @@ A [NEMESIS](https://github.com/xwtk/hmg_nemesis) package (`id=wireless.projectio
 ## Tests
 
 `bash native/tests/ewf_fw_test.sh` (host only: `svc/fw.sh` against a fake iptables, and `bin/lp-edit`; `EWF_SH=mksh` runs it in the unit's shell).
-`bash native/tests/softap_test.sh` (host only: the two-entry `softap.conf` writer; needs a JDK).
+`bash native/tests/softap_test.sh` (host only: the two-entry `softap.conf` writer, and `NemAp`'s Wi-Fi to hotspot step; needs a JDK).
 
 ## USB stick
 
