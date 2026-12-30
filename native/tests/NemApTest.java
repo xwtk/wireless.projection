@@ -70,7 +70,7 @@ public final class NemApTest {
                     NemAp.boot() && f.calls.toString().equals("[wifi false, ap true client=1]"));
         }
         Fake f = with(1, 13, 0);
-        check("AP up already (EV6): nothing touched, done", NemAp.boot() && f.calls.isEmpty());
+        check("AP up already (EV6): Wi-Fi saved as off, the AP left alone", NemAp.boot() && f.calls.toString().equals("[wifi false]"));
         f = with(1, 11, 0);
         check("neither up yet: nothing touched, asked again", !NemAp.boot() && f.calls.isEmpty());
         f = with(3, 11, 1000);

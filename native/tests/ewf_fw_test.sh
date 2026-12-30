@@ -20,7 +20,7 @@ printf '#!/bin/sh\ncd %s\necho "$1" >> props\ncase "$1" in persist.service.adb.t
 printf '#!/bin/sh\n[ -n "$FAKE_SETTINGS_DOWN" ] && exit 1\nf=%s/ap\n[ "$3" = wifi_on ] && f=${f%%ap}wifi_on\nif [ "$1" = put ]; then echo "$4" > "$f"; elif [ -s "$f" ]; then cat "$f"; else echo null; fi\n' "$W" > "$W/bin/settings"
 # bin/nemap.jar through app_process: each command (sync|up|boot) and its class path go to $W/nemap.log. boot exits with $W/bootrc's first
 # line, which is used up, or 0
-printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\n[ "$3" = boot ] || exit 0\ncd %s\nr=$(sed -n 1p bootrc 2>/dev/null)\n[ -s bootrc ] && sed -i 1d bootrc\n[ "${r:-0}" = 0 ] && echo "Wi-Fi was left on"\nexit ${r:-0}\n' "$W" "$W" > "$W/bin/app_process"
+printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\n[ "$3" = boot ] || exit 0\ncd %s\nr=$(sed -n 1p bootrc 2>/dev/null)\n[ -s bootrc ] && sed -i 1d bootrc\n[ "${r:-0}" = 0 ] && [ ! -e apup ] && echo "Wi-Fi was left on"\nexit ${r:-0}\n' "$W" "$W" > "$W/bin/app_process"
 printf '#!/bin/sh\nmd5sum "$@"\n' > "$W/bin/md5"
 # toolbox ifconfig: eth0's address is $W/eth0; setting one is also a line in $W/eth0.set
 printf '#!/bin/sh\ncd %s\n[ -n "$2" ] && { echo "$2" >> eth0.set; echo "$2" > eth0; exit 0; }\necho "$1: ip $(cat eth0 2>/dev/null || echo 0.0.0.0) mask 255.255.255.0 flags [up broadcast running multicast]"\n' "$W" > "$W/bin/ifconfig"
@@ -116,11 +116,11 @@ check "iptables busy on down: everything still comes out" '! iptables -S NEM_WPP
 # afterwards. A short sleep where the shell takes ours
 printf '#!/bin/sh\nexec /bin/sleep 0.2\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
 asked() { grep -cx "$1" "$W/props" || true; }
-serve() { # prop
+serve() { # prop [times asked for, 3]
     : > "$W/props"
     $SH "$FW" > "$W/serve.log" 2>/dev/null &
     local pid=$! i=0
-    while [ $i -lt 600 ] && [ "$(asked "$1")" -lt 3 ]; do /bin/sleep 0.2; i=$((i + 1)); done
+    while [ $i -lt 600 ] && [ "$(asked "$1")" -lt ${2:-3} ]; do /bin/sleep 0.2; i=$((i + 1)); done
     kill $pid 2>/dev/null; wait $pid 2>/dev/null || true
 }
 rm -f "$W"/*.json
@@ -183,9 +183,9 @@ rm -f "$W/bin/sleep" "$W/eth0" "$W/eth0.set"
 printf '#!/bin/sh\nexec /bin/sleep 0.1\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
 mkdir -p "$EWF_ROOT/proc"
 boots() { grep -c '^boot ' "$W/nemap.log" || true; }
-drive() { # uptime wifi_on: the service for three checks once Android is up
+drive() { # uptime wifi_on [checks, 3]: the service for that many once Android is up
     rm -f "$W"/*.json; : > "$W/nemap.log"; echo "$1.50 1.00" > "$EWF_ROOT/proc/uptime"; echo "$2" > "$W/wifi_on"
-    serve init.svc.iptrules
+    serve init.svc.iptrules ${3:-3}
 }
 echo 1 > "$W/boot"
 drive 9 1
@@ -193,6 +193,10 @@ check "Wi-Fi left on: turned off once after the restart, and said" '[ "$(boots)"
 printf '3\n' > "$W/bootrc"
 drive 9 1
 check "Wi-Fi left on, the firmware not there yet: looked at again" '[ "$(boots)" = 2 ]'
+: > "$W/apup"
+drive 9 1 6
+check "Wi-Fi left on, the AP up first: looked at until the firmware is done" '[ "$(boots)" = 3 ]'
+rm -f "$W/apup"
 drive 9 0
 check "Wi-Fi was off: left alone" '[ "$(boots)" = 0 ]'
 drive 900 1

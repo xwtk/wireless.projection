@@ -203,8 +203,9 @@ lastwifi() { # once per boot: client Wi-Fi the firmware turned on again gives wa
     r=$(nemap boot)
     rc=$?
     [ -n "$r" ] && say "$r"
-    WIFI=$((WIFI - 1)) # the firmware may not have got to it yet: looked at for a minute
-    [ $rc = 0 ] && WIFI=0
+    # the firmware gets to it about 15 s after Android is up: an AP up before that (apon's) doesn't end it
+    WIFI=$((WIFI - 1))
+    [ $rc = 0 ] && { [ -n "$r" ] || [ $WIFI -lt 4 ]; } && WIFI=0
 }
 
 keep() {

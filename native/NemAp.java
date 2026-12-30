@@ -200,9 +200,12 @@ public final class NemAp {
     /** False: neither client Wi-Fi nor an AP is up yet, to be asked again. */
     static boolean boot() throws Exception {
         int client = state("getWifiEnabledState"), ap = state("getWifiApEnabledState");
-        if (client != WIFI_ENABLING && client != WIFI_ENABLED)
-            return ap == AP_ENABLING || ap == AP_ENABLED;
-        call("setWifiEnabled", new Class<?>[] {boolean.class}, false); // saves wifi_on=0 too
+        boolean on = client == WIFI_ENABLING || client == WIFI_ENABLED;
+        if (!on && ap != AP_ENABLING && ap != AP_ENABLED)
+            return false;
+        call("setWifiEnabled", new Class<?>[] {boolean.class}, false); // with an AP up it only saves wifi_on=0
+        if (!on)
+            return true;
         // an AP asked for before client Wi-Fi is down is dropped by WifiController
         for (int i = 0; state("getWifiEnabledState") != WIFI_DISABLED; i++) {
             if (i == 100)
