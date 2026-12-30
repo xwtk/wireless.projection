@@ -18,6 +18,7 @@ public final class NemApTest {
     public static final class Fake implements Wifi {
         final List<String> calls = new ArrayList<String>();
         int client, ap, slow;
+        boolean again; // the user turns it on again at once
 
         Fake(int client, int ap, int slow) {
             this.client = client;
@@ -27,6 +28,7 @@ public final class NemApTest {
 
         public int getWifiEnabledState() {
             if (client == 0 && slow-- <= 0) client = 1;
+            if (client == 1 && again) client = 3;
             return client;
         }
 
@@ -67,20 +69,21 @@ public final class NemApTest {
         for (int client : new int[] {2, 3}) {
             Fake f = with(client, 11, 4);
             check("client Wi-Fi " + client + ": off, and the AP only once it is down",
-                    NemAp.boot() && f.calls.toString().equals("[wifi false, ap true client=1]"));
+                    NemAp.boot(false) == 0 && f.calls.toString().equals("[wifi false, ap true client=1]"));
         }
         Fake f = with(1, 13, 0);
-        check("AP up already (EV6): Wi-Fi saved as off, the AP left alone", NemAp.boot() && f.calls.toString().equals("[wifi false]"));
-        f = with(1, 11, 0);
-        check("neither up yet: nothing touched, asked again", !NemAp.boot() && f.calls.isEmpty());
-        f = with(3, 11, 1000);
-        boolean threw = false;
-        try {
-            NemAp.boot();
-        } catch (IllegalStateException e) {
-            threw = true;
+        check("AP up already (EV6): Wi-Fi saved as off, the AP left alone", NemAp.boot(false) == 4 && f.calls.toString().equals("[wifi false]"));
+        for (int client : new int[] {2, 3}) {
+            f = with(client, 11, 0);
+            check("client Wi-Fi " + client + " after an AP was up: the user's, stays on", NemAp.boot(true) == 0 && f.calls.isEmpty());
         }
-        check("client Wi-Fi never goes down: no AP asked for", threw && f.calls.toString().equals("[wifi false]"));
+        f = with(1, 11, 0);
+        check("neither up yet: nothing touched, asked again", NemAp.boot(false) == 3 && f.calls.isEmpty());
+        f = with(3, 11, 1000);
+        check("client Wi-Fi never goes down: no AP asked for, not tried again", NemAp.boot(false) == 0 && f.calls.toString().equals("[wifi false]"));
+        f = with(3, 11, 0);
+        f.again = true;
+        check("turned on again while it goes off: stays on, not tried again", NemAp.boot(false) == 0 && f.calls.toString().equals("[wifi false]"));
         f = with(1, 11, 0);
         NemAp.up();
         check("up: AP started as before", f.calls.toString().equals("[ap true client=1]"));

@@ -200,12 +200,18 @@ lastwifi() { # once per boot: client Wi-Fi the firmware turned on again gives wa
     esac
     [ -n "$BOOTED" ] || return
     case $(cat "$PN" 2>/dev/null) in external*) WIFI=0; return ;; esac # projection isn't on wlan0
-    r=$(nemap boot)
+    r=$(nemap boot $APSEEN)
     rc=$?
     [ -n "$r" ] && say "$r"
-    # the firmware gets to it about 15 s after Android is up: an AP up before that (apon's) doesn't end it
     WIFI=$((WIFI - 1))
-    [ $rc = 0 ] && { [ -n "$r" ] || [ $WIFI -lt 4 ]; } && WIFI=0
+    case $rc in
+        3) ;; # neither client Wi-Fi nor an AP yet
+        4) # an AP is up. The firmware gets to Wi-Fi about 15 s after Android is up and may save it as on again: looked
+           # at until then, but client Wi-Fi that is on from here is the user's
+            APSEEN=seen
+            [ $WIFI -lt 4 ] && WIFI=0 ;;
+        *) WIFI=0 ;;
+    esac
 }
 
 keep() {
@@ -237,6 +243,7 @@ if [ "$1" = down ]; then down 4; down 6; exit 0; fi
 if [ "$1" = once ]; then unclash; apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
 # only when started by a boot: started again later (an update), the Wi-Fi that is on is this drive's
 WIFI=0
+APSEEN=
 UP=
 [ -r "$EWF_ROOT/proc/uptime" ] && IFS= read -r UP < "$EWF_ROOT/proc/uptime"
 UP=${UP%%.*}

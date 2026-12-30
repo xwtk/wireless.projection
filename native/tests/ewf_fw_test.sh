@@ -19,8 +19,8 @@ printf '#!/bin/sh\ncd %s\necho "$1" >> props\ncase "$1" in persist.service.adb.t
 # settings get|put global wifi_ap_on [v], in $W/ap, and wifi_on in $W/wifi_on; FAKE_SETTINGS_DOWN=1 fails like it does before zygote
 printf '#!/bin/sh\n[ -n "$FAKE_SETTINGS_DOWN" ] && exit 1\nf=%s/ap\n[ "$3" = wifi_on ] && f=${f%%ap}wifi_on\nif [ "$1" = put ]; then echo "$4" > "$f"; elif [ -s "$f" ]; then cat "$f"; else echo null; fi\n' "$W" > "$W/bin/settings"
 # bin/nemap.jar through app_process: each command (sync|up|boot) and its class path go to $W/nemap.log. boot exits with $W/bootrc's first
-# line, which is used up, or 0
-printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\n[ "$3" = boot ] || exit 0\ncd %s\nr=$(sed -n 1p bootrc 2>/dev/null)\n[ -s bootrc ] && sed -i 1d bootrc\n[ "${r:-0}" = 0 ] && [ ! -e apup ] && echo "Wi-Fi was left on"\nexit ${r:-0}\n' "$W" "$W" > "$W/bin/app_process"
+# line, which is used up, or 0; what it is told (seen) goes to $W/seen
+printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\n[ "$3" = boot ] || exit 0\ncd %s\necho "$4" >> seen\nr=$(sed -n 1p bootrc 2>/dev/null)\n[ -s bootrc ] && sed -i 1d bootrc\n[ "${r:-0}" = 0 ] && echo "Wi-Fi was left on"\nexit ${r:-0}\n' "$W" "$W" > "$W/bin/app_process"
 printf '#!/bin/sh\nmd5sum "$@"\n' > "$W/bin/md5"
 # toolbox ifconfig: eth0's address is $W/eth0; setting one is also a line in $W/eth0.set
 printf '#!/bin/sh\ncd %s\n[ -n "$2" ] && { echo "$2" >> eth0.set; echo "$2" > eth0; exit 0; }\necho "$1: ip $(cat eth0 2>/dev/null || echo 0.0.0.0) mask 255.255.255.0 flags [up broadcast running multicast]"\n' "$W" > "$W/bin/ifconfig"
@@ -193,10 +193,14 @@ check "Wi-Fi left on: turned off once after the restart, and said" '[ "$(boots)"
 printf '3\n' > "$W/bootrc"
 drive 9 1
 check "Wi-Fi left on, the firmware not there yet: looked at again" '[ "$(boots)" = 2 ]'
-: > "$W/apup"
+printf '4\n4\n4\n4\n' > "$W/bootrc"; rm -f "$W/seen"
 drive 9 1 6
 check "Wi-Fi left on, the AP up first: looked at until the firmware is done" '[ "$(boots)" = 3 ]'
-rm -f "$W/apup"
+check "after the AP was up, NemAp is told: client Wi-Fi on is the user's" '[ "$(sort "$W/seen" | tr "\n" ,)" = ",seen,seen," ]'
+printf '1\n' > "$W/bootrc"
+drive 9 1 6
+check "NemAp fails: not tried again" '[ "$(boots)" = 1 ]'
+rm -f "$W/bootrc"
 drive 9 0
 check "Wi-Fi was off: left alone" '[ "$(boots)" = 0 ]'
 drive 900 1

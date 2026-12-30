@@ -13,7 +13,7 @@
  *         owner set it)
  *   up    starts the projection AP when it is off and client Wi-Fi is off (a shutdown saved it as off)
  *   boot  client Wi-Fi the firmware turned on again at boot goes off and the projection AP starts. Exit 3 when neither
- *         is up yet
+ *         is up yet, 4 when an AP is; told so the next time (seen), it leaves client Wi-Fi on
  *   extsync  makes the projection network the external USB hotspot's, from an ssid=/psk= file written by
  *            projection.carplay-aa's svc/extnet.sh (option A for external adapters), and updates the
  *            projection entry in softap.conf when the vendor store keeps two networks there
@@ -47,14 +47,15 @@ public final class NemAp {
             else if (cmd.equals("up"))
                 up();
             else if (cmd.equals("boot")) {
-                if (!boot())
-                    System.exit(3);
+                int r = boot(a.length > 1);
+                if (r != 0)
+                    System.exit(r);
             } else if (cmd.equals("extsync"))
                 extsync(a.length > 1 ? a[1] : "/data/nemesis/epp/state/ext-ap.conf");
             else if (cmd.equals("native"))
                 restore();
             else {
-                System.err.println("usage: NemAp sync|up|boot|extsync <file>|native");
+                System.err.println("usage: NemAp sync|up|boot [seen]|extsync <file>|native");
                 System.exit(2);
             }
         } catch (Throwable t) {
@@ -197,24 +198,28 @@ public final class NemAp {
         return (Integer) call(getter, new Class<?>[0]);
     }
 
-    /** False: neither client Wi-Fi nor an AP is up yet, to be asked again. */
-    static boolean boot() throws Exception {
+    /** 0: done; 3: neither client Wi-Fi nor an AP is up yet; 4: an AP is up. seen: one was up before. */
+    static int boot(boolean seen) throws Exception {
         int client = state("getWifiEnabledState"), ap = state("getWifiApEnabledState");
         boolean on = client == WIFI_ENABLING || client == WIFI_ENABLED;
         if (!on && ap != AP_ENABLING && ap != AP_ENABLED)
-            return false;
+            return 3;
+        if (on && seen)
+            return 0; // the firmware's own start is dropped while an AP is up: this is the user's
         call("setWifiEnabled", new Class<?>[] {boolean.class}, false); // with an AP up it only saves wifi_on=0
         if (!on)
-            return true;
+            return 4;
         // an AP asked for before client Wi-Fi is down is dropped by WifiController
         for (int i = 0; state("getWifiEnabledState") != WIFI_DISABLED; i++) {
-            if (i == 100)
-                throw new IllegalStateException("client Wi-Fi does not turn off");
+            if (i == 100) {
+                System.out.println("client Wi-Fi stays on: it did not go off, or was turned on again");
+                return 0;
+            }
             Thread.sleep(poll);
         }
         startAp();
         System.out.println("Wi-Fi was left on before the restart: turned off, projection AP started");
-        return true;
+        return 0;
     }
 
     static void startAp() throws Exception {
