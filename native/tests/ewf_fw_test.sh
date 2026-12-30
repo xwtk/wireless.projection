@@ -21,6 +21,8 @@ printf '#!/bin/sh\n[ -n "$FAKE_SETTINGS_DOWN" ] && exit 1\nf=%s/ap\nif [ "$1" = 
 # bin/nemap.jar through app_process: each command (sync|up) and its class path go to $W/nemap.log
 printf '#!/bin/sh\necho "$3 $CLASSPATH" >> %s/nemap.log\n[ "$3" = up ] && echo "projection AP started"\nexit 0\n' "$W" > "$W/bin/app_process"
 printf '#!/bin/sh\nmd5sum "$@"\n' > "$W/bin/md5"
+# toolbox ifconfig: eth0's address is $W/eth0; setting one is also a line in $W/eth0.set
+printf '#!/bin/sh\ncd %s\n[ -n "$2" ] && { echo "$2" >> eth0.set; echo "$2" > eth0; exit 0; }\necho "$1: ip $(cat eth0 2>/dev/null || echo 0.0.0.0) mask 255.255.255.0 flags [up broadcast running multicast]"\n' "$W" > "$W/bin/ifconfig"
 chmod +x "$W/bin/"*
 # the unit's files under EWF_ROOT: a Hyundai/Kia main image (services.odex without ConnectivitySSID)
 export EWF_ROOT=$W/root
@@ -159,6 +161,22 @@ echo 0 > "$W/adb_port"
 $SH "$FW" once > /dev/null
 check "no Manager setting, port 0: off" '[ "$(adb)" = 0 ]'
 rm -f "$W/adb_port"
+
+# Wireless ADB's address on eth0, in the hotspot's network (#190)
+check "eth0 without an address: left alone" '[ ! -e "$W/eth0.set" ]'
+echo 192.168.0.123 > "$W/eth0"
+out=$($SH "$FW" once)
+check "Wireless ADB's address on eth0: taken off, and said" '[ "$(cat "$W/eth0.set")" = 0.0.0.0 ] && echo "$out" | grep -q "192.168.0.123"'
+check "Wireless ADB's address on eth0: taken off once" '[ -z "$($SH "$FW" once)" ] && [ "$(grep -c . "$W/eth0.set")" = 1 ]'
+rm -f "$W/eth0.set"
+for a in 192.168.0.12 192.168.0.124 10.0.0.5; do echo $a > "$W/eth0"; $SH "$FW" once > /dev/null; done
+check "any other address on eth0: left alone" '[ ! -e "$W/eth0.set" ]'
+printf '#!/bin/sh\nexec /bin/sleep 0.2\n' > "$W/bin/sleep"; chmod +x "$W/bin/sleep"
+rm -f "$W/boot"
+echo 192.168.0.123 > "$W/eth0"
+serve sys.boot_completed
+check "Android still booting: the service already takes it off" '[ "$(cat "$W/eth0")" = 0.0.0.0 ]'
+rm -f "$W/bin/sleep" "$W/eth0" "$W/eth0.set"
 
 # an external USB adapter in use: its rules are there only while it is
 PN=$EWF_ROOT/data/nemesis/epp/state/projection_net

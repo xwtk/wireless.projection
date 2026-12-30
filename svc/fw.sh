@@ -17,11 +17,16 @@
 # hotspot's, checked whenever the AP configuration file changes (#143).
 # While Wireless ADB is on, the chain also accepts TCP 5555 on wlan0 from anywhere (a car on a home network
 # as a Wi-Fi client); the stock firewall drops it otherwise (#137).
+# With persist.service.adb.tcp.enable=1 (or swverify=mat) init also gives the unused wired port, eth0, 192.168.0.123.
+# That is the hotspot's network, and eth0's route is the older one: the car's DHCP answers leave through eth0, the
+# phone never gets an address, and wireless CarPlay and Android Auto fail at every boot (#190). adbd listens on every
+# interface, so the address is taken off again.
 #   fw.sh        keep (the service)
 #   fw.sh down   take everything out (preuninstall)
 #   fw.sh once   one check, then exit
 C=NEM_WPP
 ADB_PORT=5555
+ADB_IP=192.168.0.123
 D=${0%/*}/..
 # EWF_ROOT is only set by tests/ewf_fw_test.sh
 SVC=$EWF_ROOT/system/framework/services.odex
@@ -71,6 +76,11 @@ tcp_on() { # Wireless ADB is on: the same rule as NEMESIS host.c tcp_adb_is_on()
     p=$(getprop service.adb.tcp.port)
     case $p in ''|*[!0-9]*) return 1 ;; esac
     [ "$p" -gt 0 ]
+}
+
+unclash() { # only init's own address: any other on eth0 is somebody's wired network
+    case $(ifconfig eth0 2>/dev/null) in *" $ADB_IP "*) ;; *) return ;; esac
+    ifconfig eth0 0.0.0.0 && say "eth0: $ADB_IP (Wireless ADB) taken off, it is in the hotspot's network"
 }
 
 down() { # v
@@ -201,8 +211,9 @@ keep() {
 }
 
 if [ "$1" = down ]; then down 4; down 6; exit 0; fi
-if [ "$1" = once ]; then apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
+if [ "$1" = once ]; then unclash; apon; [ -n "$APON" ] && apsync; keep; exit 0; fi
 while :; do
+    unclash
     apon
     [ -n "$APON" ] && apsync
     booted && keep
