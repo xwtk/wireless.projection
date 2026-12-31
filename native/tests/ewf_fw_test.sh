@@ -238,6 +238,13 @@ $SH "$FW" once > /dev/null
 check "adapter out: the wlan0 rules alone again" '[ "$(tether iptables)" = 0 ] && [ "$(tether ip6tables)" = 0 ] && [ "$(count iptables)" = 35 ] && [ "$(count ip6tables)" = 38 ]'
 rmdir "$EWF_ROOT/sys/class/net/tether"
 
+# preuninstall: the Android Auto app's saved key position goes, its other settings stay
+P=$EWF_ROOT/data/data/com.google.android.projection.sink/shared_prefs
+mkdir -p "$P"
+touch "$P/local_bt_addr.xml" "$P/local_bt_addr.xml.bak" "$P/pref_name_gpm.xml"
+check "uninstall: the firewall rules and Android Auto's saved key position go, nothing else of the app's" '(cd "$ROOT" && $SH scripts/preun.sh) && [ "$(ls "$P")" = pref_name_gpm.xml ] && ! iptables -S NEM_WPP > /dev/null 2>&1'
+check "uninstall without that file: no error" '(cd "$ROOT" && $SH scripts/preun.sh)'
+
 # bin/lp-edit featurexml: DN822 260507 excludes wifihotspot (no AP); EV6 already has it commented
 LP=$ROOT/bin/lp-edit
 printf '%s\n' '-/system/etc/permissions/com.hkmc.software.wifihotspot.xml' '-/system/etc/permissions/com.mobis.welcome.xml' \
